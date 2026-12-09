@@ -33,7 +33,13 @@ def main():
     assert r.status_code == 200, r.text
     r = client.get('/api/bootstrap', params={'token': TOKEN})
     assert r.status_code == 200, '查询参数令牌应被接受'
+    # /api/health 是启动探测接口：同样受令牌保护，且不触发任何扫描
+    assert client.get('/api/health').status_code == 401
+    r = client.get('/api/health', headers={'X-Auth-Token': TOKEN})
+    assert r.status_code == 200 and r.json().get('ok') is True, r.text
     print('  ok  令牌鉴权')
+
+    print('  ok  健康检查接口')
 
     # 2. 非本机 Host 被拒绝（防 DNS rebinding）
     _, evil = make_client(base_url='http://evil.example')

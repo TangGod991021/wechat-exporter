@@ -30,3 +30,6 @@ packaging/ffmpeg/
 .vscode/
 .idea/
 .DS_Store
+
+# 运行时标记文件
+.runtime_url

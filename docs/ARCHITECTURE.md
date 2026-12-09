@@ -7,6 +7,7 @@
 ```
 app.exe（pywebview 原生窗口）
   └─ 本地 FastAPI（127.0.0.1，随机端口，API 需访问令牌）
+       ├─ /api/health           启动探测（无扫描、无子进程，毫秒级返回）
        ├─ /api/bootstrap        账号与运行环境
        ├─ /api/config           配置读写
        ├─ /api/pick-folder      选择数据目录
@@ -33,7 +34,7 @@ app.exe（pywebview 原生窗口）
 
 | 模块 | 职责 |
 |---|---|
-| `app/main.py` | 单实例互斥、端口重试与 `/api/bootstrap` 身份校验、pywebview 窗口 |
+| `app/main.py` | 单实例互斥、端口重试与 `/api/health` 身份校验、pywebview 窗口 |
 | `app/config.py` | 配置原子读写、只读目录回退 `%LOCALAPPDATA%`、账号目录推导 |
 | `app/api/routes.py` | 路由、任务编排、静态资源挂载 |
 | `app/core/discovery.py` | 数据目录 / 账号 / 微信版本 / kvcomm code 发现；集成 Everything（`es.exe` / HTTP JSON）快速定位 `xwechat_files`，不可用时回退本地递归扫描 |
@@ -49,13 +50,21 @@ app.exe（pywebview 原生窗口）
 | `app/core/export.py` | 会话解析、HTML 渲染、归档导出 |
 | `app/core/jobs.py` | 后台任务与进度；同类型任务互斥、进度回调处检查取消 |
 | `app/core/tools.py` | 内置 FFmpeg/ffprobe 定位；启动时把工具目录前置到 `PATH` |
+| `app/diag.py` | 启动诊断日志（里程碑、环境、pywebview 日志、未捕获异常）；WebView2 / .NET 检测 |
 
 启动流程要点：
 
+- 启动过程写入 `启动诊断.log`（exe 同目录与 `%LOCALAPPDATA%\WeChatExporter` 双写）；pywebview 日志与未捕获异常也转入该文件
+- 启动前预检 .NET Framework 4.6.2+ 与 WebView2 ≥ 86：缺失时不打开空白的 MSHTML 窗口，改用系统浏览器并提供下载链接
+- GUI 看门狗：窗口 30 秒未显示、界面 45 秒未加载或 pywebview 回退 MSHTML 时，自动改用系统浏览器兜底
+- `--browser` 与兜底路径完全不加载 pywebview，规避 pythonnet / WebView2 环境问题
 - Windows 命名互斥量防止双实例；重复启动时提示并尝试打开 `.runtime_url` 中记录的地址
 - 端口随机探测后绑定，被占用时重试（最多 3 个候选端口）
-- `wait_server` 除探测端口外还会请求 `/api/bootstrap` 并校验 `version`，避免误连其他本地服务
-- 启动等待上限 60 秒；成功后在 `.runtime_url` 写入带令牌的地址，退出时删除
+- 启动时在主线程用 `socket.create_server` 绑定监听套接字：端口被占用或被安全软件拦截时立即得到真实 `OSError`（不能交给 uvicorn 自行绑定——失败会抛 `SystemExit`，线程与 `threading.excepthook` 都不会记录）
+- 就绪判定轮询 `uvicorn.Server.started`，不依赖 HTTP 探测；服务线程捕获 `BaseException` 并写入诊断日志
+- 启动完成后的 HTTP 自检（`/api/health`，无代理 opener）只记录诊断信息，不参与启动判定；**不能探测 `/api/bootstrap`**——它会扫描账号目录、调用 PowerShell / tasklist，部分电脑上要十几秒
+- 等待上限 30 秒；超时会把全部线程调用栈写入诊断日志
+- 成功后在 `.runtime_url` 写入带令牌的地址，退出时删除
 - 配置写入使用临时文件 + `os.replace`；损坏的 `config.json` 会改名为 `.json.bad`
 - 程序目录不可写（如 Program Files）时，配置与数据目录回退到 `%LOCALAPPDATA%\WeChatExporter`
 - 后台任务失败会追加到 `运行日志.log`（当前配置目录）

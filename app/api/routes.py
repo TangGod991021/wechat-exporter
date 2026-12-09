@@ -210,6 +210,11 @@ def create_app(token: str = ''):
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
         return response
 
+    @app.get('/api/health')
+    def health():
+        """启动探测专用：不做任何目录扫描/子进程调用，必须毫秒级返回。"""
+        return {'ok': True, 'version': __version__}
+
     @app.get('/api/bootstrap')
     def bootstrap():
         c = cfg()

@@ -2,6 +2,39 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 修复
+
+- 部分电脑双击后只有进程、没有窗口，也没有任何日志：
+  - 新增 `app/diag.py` 启动诊断：把启动里程碑、OS/架构/.NET/WebView2 环境、
+    pywebview 日志与未捕获异常写入 `启动诊断.log`（exe 同目录与
+    `%LOCALAPPDATA%\WeChatExporter` 双写，任一处可写即可留痕）
+  - 启动前预检 WebView2（注册表 + `EdgeWebView\Application` 目录，要求 ≥ 86）
+    与 .NET Framework 4.6.2+；缺失时不再打开空白的 MSHTML 窗口，改为用系统
+    浏览器打开界面并提示下载地址
+  - 新增 GUI 看门狗：窗口 30 秒未显示、界面 45 秒未加载、或 pywebview 回退到
+    MSHTML 时，自动改用系统浏览器打开并写入诊断日志
+  - `--browser` 与兜底路径完全不加载 pywebview，规避 pythonnet / WebView2 的
+    环境相关问题
+- 部分电脑启动约 3 分钟后报「本地服务启动失败（服务线程未在超时内就绪）」：
+  - 根因：就绪探测请求的是重量级 `/api/bootstrap`（递归扫描账号目录、调用
+    PowerShell 取微信版本、tasklist 查进程），部分电脑上单次耗时远超探测的
+    1.5 秒超时，服务实际已启动却始终判定未就绪
+  - 新增轻量 `/api/health`（无扫描、无子进程）作为启动探测接口
+  - 探测改用无代理 opener，避免 Clash 等系统/环境代理劫持 127.0.0.1 请求
+  - 服务线程报错时立即中止等待；单端口等待上限由 60 秒降为 30 秒；超时自动把
+    全部线程调用栈写入 `启动诊断.log` 便于远程定位
+- 更换探测接口后，目标电脑仍报「服务线程未在 30 秒内就绪」且无异常记录：
+  - 根因：uvicorn 绑定端口失败时会调用 `sys.exit()`，抛出的 `SystemExit`
+    不会被线程内的 `except Exception` 捕获，`threading.excepthook` 也会跳过它，
+    导致服务线程静默死亡、错误列表始终为空
+  - 改为在主线程用 `socket.create_server` 绑定监听套接字：端口被占用或被
+    安全软件拦截时立即拿到真实 `OSError` 并写入日志
+  - 就绪判定改为轮询 `uvicorn.Server.started`，不再依赖 HTTP 探测；启动完成
+    后再做一次 HTTP 自检，仅记录诊断信息，不影响启动
+  - 服务线程改为捕获 `BaseException`，任何启动异常都会落盘
+
 ## [0.3.6] - 2026-11-18
 
 ### 新增
