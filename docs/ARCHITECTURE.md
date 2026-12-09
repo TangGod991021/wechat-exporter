@@ -197,6 +197,13 @@ page >1：[ciphertext 4016][IV 16][HMAC 64]
 
 ## 8. 导出设计
 
+会话列表（`ChatStore.sessions()`）以 `session.db.SessionTable` 为主，并合并
+`contact.db` 中仍在群里的 `@chatroom`（跳过 `is_in_chat_room=2` 的已退出群）。
+部分已加入的群只有联系人记录、没有会话行，只读会话表会让这些群在界面上完全
+搜不到。群显示名优先取 `contact.remark` / `nick_name`；两者为空时用
+`chat_room` + `chatroom_member` 的成员昵称拼出默认群名（微信未命名群同样用
+成员昵称作标题），避免界面只显示 `xxxxx@chatroom` 而无法按群名搜索。
+
 `export.export_chats()` 支持两种模式：
 
 1. **归档模式（默认）**

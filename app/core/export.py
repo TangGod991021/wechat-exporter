@@ -100,6 +100,63 @@ class ChatStore:
             c.close()
         return out
 
+    def group_display_names(self):
+        """联系人群（@chatroom）的显示名。
+
+        微信 4.x 的会话表只保留真正产生过会话的聊天，部分已加入的群只在
+        contact 表里；另有部分新建群 remark/nick_name 为空（客户端用成员
+        昵称当标题）。这里统一整理：
+          - 跳过已退出/被移出的群（is_in_chat_room=2）；
+          - 没有备注/昵称时，用 chatroom_member 的成员昵称拼出默认群名，
+            避免界面只显示 `xxxxx@chatroom` 导致按群名搜不到。
+        """
+        groups = {}
+        if not os.path.exists(self.contact_db):
+            return groups
+        try:
+            c = sqlite3.connect(self.contact_db)
+            try:
+                rows = c.execute(
+                    "select username, remark, nick_name from contact "
+                    "where username like '%@chatroom'").fetchall()
+                try:
+                    left = {u for (u,) in c.execute(
+                        "select username from contact "
+                        "where is_in_chat_room=2 "
+                        "and username like '%@chatroom'")}
+                except sqlite3.Error:
+                    left = set()
+                try:
+                    mrows = c.execute(
+                        'select r.username, c.remark, c.nick_name, c.username '
+                        'from chat_room r '
+                        'join chatroom_member m on m.room_id = r.id '
+                        'join contact c on c.id = m.member_id').fetchall()
+                except sqlite3.Error:
+                    mrows = []
+            finally:
+                c.close()
+        except sqlite3.Error:
+            return groups
+        members = {}
+        for room, remark, nick, member in mrows:
+            label = (remark or nick or '').strip()
+            if label and label != member:
+                names = members.setdefault(room, [])
+                if label not in names:
+                    names.append(label)
+        for username, remark, nick in rows:
+            if username in left:
+                continue
+            name = (remark or nick or '').strip()
+            if not name:
+                names = members.get(username) or []
+                name = '、'.join(names[:4])
+                if len(names) > 4:
+                    name += '等'
+            groups[username] = name
+        return groups
+
     def self_info(self):
         info = {'wxid': self.my_wxid, 'nickname': ''}
         if not os.path.exists(self.contact_db):
@@ -128,6 +185,7 @@ class ChatStore:
         if not os.path.exists(self.session_db):
             return []
         contacts = self.contacts()
+        groups = self.group_display_names()
         c = sqlite3.connect(self.session_db)
         try:
             rows = c.execute(
@@ -136,16 +194,33 @@ class ChatStore:
         finally:
             c.close()
         out = []
+        seen = set()
         for username, ts, summary in rows:
             if username.endswith('@openim'):
                 continue
+            seen.add(username)
+            if username.endswith('@chatroom'):
+                name = groups.get(username) or contacts.get(username, username)
+            else:
+                name = contacts.get(username, username)
             out.append({
                 'username': username,
-                'name': emoji_convert(contacts.get(username, username)),
+                'name': emoji_convert(name),
                 'is_group': username.endswith('@chatroom'),
                 'last_time': int(ts),
                 'last_time_text': datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M') if ts else '',
                 'summary': summary or '',
+            })
+        # 联系人库里存在、但会话表里没有行的群（从未产生本地会话，或会话被
+        # 删除）：补进列表（0 条消息），否则界面上完全搜不到这些群。
+        for username in sorted(set(groups) - seen):
+            out.append({
+                'username': username,
+                'name': emoji_convert(groups[username] or username),
+                'is_group': True,
+                'last_time': 0,
+                'last_time_text': '',
+                'summary': '',
             })
         return out
 
@@ -1378,6 +1453,17 @@ def export_chats(store, targets, formats, since, until, out_dir,
     """
     os.makedirs(out_dir, exist_ok=True)
     contacts = store.contacts()
+    group_names = (store.group_display_names()
+                   if hasattr(store, 'group_display_names') else {})
+
+    def chat_name(username):
+        """导出目录/文件名使用的会话名：群优先用默认群名，避免原始 ID。"""
+        if username.endswith('@chatroom'):
+            name = group_names.get(username) or contacts.get(username, username)
+        else:
+            name = contacts.get(username, username)
+        return emoji_convert(name)
+
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     batch_dir = os.path.join(out_dir, f'导出_{stamp}') if archive else out_dir
     if archive:
@@ -1424,7 +1510,7 @@ def export_chats(store, targets, formats, since, until, out_dir,
                     progress=tc_progress, only_md5s=md5s)
                 _apply_playback(msgs, store.video_playback_dir)
 
-        name = emoji_convert(contacts.get(username, username))
+        name = chat_name(username)
         safe = _safe_name(name)
         if archive:
             chat_dir = _unique_dir(batch_dir, safe)
@@ -1517,7 +1603,7 @@ def export_chats(store, targets, formats, since, until, out_dir,
         try:
             export_one(idx, username)
         except Exception as e:  # noqa: BLE001
-            name = emoji_convert(contacts.get(username, username))
+            name = chat_name(username)
             errors.append({'username': username, 'name': name,
                            'error': f'{type(e).__name__}: {e}'})
             if progress:

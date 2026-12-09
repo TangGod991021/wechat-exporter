@@ -6,6 +6,18 @@
 
 ### 修复
 
+- 部分聊天群在「选择会话」里查不到：
+  - 根因一：会话列表只读取 `session.db.SessionTable`，而微信 4.x 的
+    `contact.db` 会保留所有已加入的群，其中有些群没有会话行（从未产生本地
+    会话或被删除会话），导致这些群在界面上完全搜不到
+  - 根因二：部分群在 `contact` 表的 `remark` / `nick_name` 为空（新建群尚未
+    命名），界面只显示 `xxxxx@chatroom`，按群名搜索自然搜不到
+  - 会话列表改为合并 `contact.db` 中仍在群里的 `@chatroom`（`is_in_chat_room=2`
+    的已退出群除外），补全为 0 条消息的条目
+  - 无本地群名的群改用 `chat_room` / `chatroom_member` 的成员昵称拼出默认
+    群名（如「张三、李四」），与微信未命名群的标题一致，可被搜索
+  - 新增 `tests/test_group_sessions.py` 覆盖补全、默认群名、退出群过滤与旧版
+    `contact.db` 兼容
 - 部分电脑双击后只有进程、没有窗口，也没有任何日志：
   - 新增 `app/diag.py` 启动诊断：把启动里程碑、OS/架构/.NET/WebView2 环境、
     pywebview 日志与未捕获异常写入 `启动诊断.log`（exe 同目录与
